@@ -1,13 +1,14 @@
-// React Frontend ko Backend Socket.IO se connect karenge.
-
 
 import { io } from "socket.io-client";
 
-const SOCKET_URL = "http://localhost:5000";
+// Render Backend URL
+const SOCKET_URL =
+    import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
 
 let socket;
 
 export const connectSocket = (token) => {
+
     if (socket) {
         socket.disconnect();
     }
@@ -15,7 +16,8 @@ export const connectSocket = (token) => {
     socket = io(SOCKET_URL, {
         auth: {
             token
-        }
+        },
+        transports: ["websocket", "polling"]
     });
 
     socket.on("connect", () => {
@@ -36,8 +38,10 @@ export const connectSocket = (token) => {
 export const getSocket = () => socket;
 
 export const disconnectSocket = () => {
+
     if (socket) {
         socket.disconnect();
         socket = null;
     }
+
 };
