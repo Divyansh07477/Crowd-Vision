@@ -3,11 +3,18 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const Camera = require("../models/Camera");
 
+// Allowed frontend URLs
+const allowedOrigins = [
+    "http://localhost:5173",
+    process.env.CLIENT_URL
+].filter(Boolean);
+
 const initializeSocket = (server) => {
     const io = new Server(server, {
         cors: {
-            origin: "http://localhost:5173",
-            methods: ["GET", "POST"]
+            origin: allowedOrigins,
+            methods: ["GET", "POST"],
+            credentials: true
         }
     });
 
@@ -68,7 +75,7 @@ const initializeSocket = (server) => {
 
             socket.data.deviceId = deviceId.trim();
 
-            socket.join(`device:${userId}:${deviceId}`);
+            socket.join(`device:${userId}:${deviceId.trim()}`);
 
             callback?.({
                 success: true,
@@ -106,7 +113,7 @@ const initializeSocket = (server) => {
                     });
                 }
 
-                // Publisher must use the assigned device
+                // Publisher must use assigned device
                 if (mode === "publisher") {
 
                     if (
@@ -134,9 +141,10 @@ const initializeSocket = (server) => {
                 socket.data.cameraId = cameraId.toString();
                 socket.data.mode = mode;
 
-                // Notify existing publisher/viewers
+                // Find connected peers
                 const peers = await io.in(room).fetchSockets();
 
+                // Viewer joins: notify publishers
                 if (mode === "viewer") {
 
                     const publishers = peers.filter(
@@ -153,6 +161,7 @@ const initializeSocket = (server) => {
                     });
                 }
 
+                // Publisher joins: notify viewers
                 if (mode === "publisher") {
 
                     const viewers = peers.filter(
@@ -281,39 +290,41 @@ const initializeSocket = (server) => {
             }
         );
 
-       socket.on("camera:leave", () => {
-    const room = socket.data.cameraRoom;
-    const cameraId = socket.data.cameraId;
+        // Leave camera room
+        socket.on("camera:leave", () => {
 
-    if (room) {
-        // Notify other connected devices
-        socket.to(room).emit("camera:peer-left", {
-            socketId: socket.id,
-            cameraId
+            const room = socket.data.cameraRoom;
+            const cameraId = socket.data.cameraId;
+
+            if (room) {
+
+                socket.to(room).emit("camera:peer-left", {
+                    socketId: socket.id,
+                    cameraId
+                });
+
+                socket.leave(room);
+
+                socket.data.cameraRoom = null;
+                socket.data.cameraId = null;
+                socket.data.mode = null;
+            }
         });
 
-        socket.leave(room);
+        // Disconnect
+        socket.on("disconnect", () => {
 
-        socket.data.cameraRoom = null;
-        socket.data.cameraId = null;
-        socket.data.mode = null;
-    }
-});
+            console.log(`Socket Disconnected: ${userId}`);
 
-       
-socket.on("disconnect", () => {
-    console.log(`Socket Disconnected: ${userId}`);
+            const room = socket.data.cameraRoom;
 
-    const room = socket.data.cameraRoom;
-
-    if (room) {
-        socket.to(room).emit("camera:peer-left", {
-            socketId: socket.id,
-            cameraId: socket.data.cameraId
+            if (room) {
+                socket.to(room).emit("camera:peer-left", {
+                    socketId: socket.id,
+                    cameraId: socket.data.cameraId
+                });
+            }
         });
-    }
-});
-
 
     });
 

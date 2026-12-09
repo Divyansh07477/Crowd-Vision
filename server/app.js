@@ -30,6 +30,7 @@ const analyticsRoutes = require("./routes/analyticsRoutes");
 // =====================================================
 
 const app = express();
+
 const PORT = process.env.PORT || 5000;
 const dbUrl = process.env.ATLASDB_URL;
 
@@ -38,9 +39,23 @@ const dbUrl = process.env.ATLASDB_URL;
 // =====================================================
 
 if (!dbUrl) {
-    console.error("ATLASDB_URL is missing in .env file");
+    console.error("ATLASDB_URL is missing in environment variables");
     process.exit(1);
 }
+
+if (!process.env.JWT_SECRET) {
+    console.error("JWT_SECRET is missing in environment variables");
+    process.exit(1);
+}
+
+// =====================================================
+// ALLOWED FRONTEND ORIGINS
+// =====================================================
+
+const allowedOrigins = [
+    "http://localhost:5173",
+    process.env.CLIENT_URL
+].filter(Boolean);
 
 // =====================================================
 // HTTP SERVER & SOCKET.IO
@@ -57,7 +72,9 @@ app.set("io", io);
 // =====================================================
 
 app.use(cors({
-    origin: "http://localhost:5173"
+    origin: allowedOrigins,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    credentials: true
 }));
 
 app.use(helmet());
@@ -72,7 +89,7 @@ app.use(express.urlencoded({ extended: true }));
 app.get("/", (req, res) => {
     res.status(200).json({
         success: true,
-        message: "Welcome to CrowdFlow API",
+        message: "Welcome to CrowdVision API",
         status: "Server Running"
     });
 });
@@ -91,25 +108,37 @@ app.use("/api/alerts", alertRoutes);
 app.use("/api/analytics", analyticsRoutes);
 
 // =====================================================
-// DATABASE CONNECTION
+// 404 ROUTE
+// =====================================================
+
+app.use((req, res) => {
+    res.status(404).json({
+        success: false,
+        message: "API route not found"
+    });
+});
+
+// =====================================================
+// DATABASE CONNECTION & SERVER START
 // =====================================================
 
 mongoose.connect(dbUrl, {
     dbName: "crowdflow"
 })
 .then(() => {
+
     console.log("MongoDB Atlas Connected Successfully");
     console.log("Database Name: crowdflow");
 
-    // =================================================
-    // SERVER START
-    // =================================================
-
     server.listen(PORT, () => {
-        console.log(`CrowdFlow running on port ${PORT}`);
+        console.log(`CrowdVision running on port ${PORT}`);
         console.log("Socket.IO is running");
     });
+
 })
 .catch((error) => {
+
     console.error("MongoDB Connection Error:", error.message);
+    process.exit(1);
+
 });
