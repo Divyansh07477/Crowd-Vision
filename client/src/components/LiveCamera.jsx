@@ -72,13 +72,23 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
             // Load model only once
             if (!modelRef.current) {
                 setDetectionStatus("Loading AI model...");
-                modelRef.current = await cocoSsd.load();
+               modelRef.current = await cocoSsd.load({
+    base: "lite_mobilenet_v2"
+});
                 console.log("COCO-SSD model loaded successfully");
             }
 
             runningRef.current = true;
             setCameraOn(true);
             setDetectionStatus("Detecting people...");
+
+
+const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+
+if (isMobile) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+}
+
 
             detectPeople();
 
@@ -119,11 +129,11 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
                 video.videoWidth > 0 &&
                 video.videoHeight > 0
             ) {
-                const predictions = await model.detect(
-                    video,
-                    20,
-                    0.25
-                );
+              const predictions = await model.detect(
+    video,
+    10,
+    0.25
+);
 
                 if (!runningRef.current) return;
 
