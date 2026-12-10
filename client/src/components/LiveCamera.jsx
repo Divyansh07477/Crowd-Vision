@@ -1,7 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as cocoSsd from "@tensorflow-models/coco-ssd";
-import "@tensorflow/tfjs";
+import * as tf from "@tensorflow/tfjs";
 import API from "../services/api";
 
 function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
@@ -17,6 +17,7 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
     const [modelLoading, setModelLoading] = useState(false);
     const [personCount, setPersonCount] = useState(0);
     const [error, setError] = useState("");
+    const [detectionStatus, setDetectionStatus] = useState("Waiting");
 
     // Start Camera
     const startCamera = async () => {
@@ -26,30 +27,27 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
         }
 
         if (!navigator.mediaDevices?.getUserMedia) {
-            setError("Camera access is not supported. Use localhost or HTTPS.");
+            setError("Camera access requires HTTPS or localhost.");
             return;
         }
 
         try {
             setError("");
+            setDetectionStatus("Starting...");
             setModelLoading(true);
             lastSavedAtRef.current = 0;
 
-            // Use selected webcam, or default webcam
             let stream;
 
             try {
                 stream = await navigator.mediaDevices.getUserMedia({
                     video: selectedDevice
                         ? { deviceId: { exact: selectedDevice } }
-                        : true,
+                        : { facingMode: { ideal: "environment" } },
                     audio: false
                 });
             } catch (cameraError) {
-                // If selected device is unavailable, try default webcam
-                if (!selectedDevice) throw cameraError;
-
-                console.warn("Selected webcam unavailable. Trying default webcam.");
+                console.warn("Preferred camera unavailable. Trying default camera.");
 
                 stream = await navigator.mediaDevices.getUserMedia({
                     video: true,
@@ -66,13 +64,21 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
             videoRef.current.srcObject = stream;
             await videoRef.current.play();
 
-            // Load AI model once
+            // Wait for TensorFlow.js to initialize
+            await tf.ready();
+
+            console.log("TensorFlow backend:", tf.getBackend());
+
+            // Load model only once
             if (!modelRef.current) {
+                setDetectionStatus("Loading AI model...");
                 modelRef.current = await cocoSsd.load();
+                console.log("COCO-SSD model loaded successfully");
             }
 
             runningRef.current = true;
             setCameraOn(true);
+            setDetectionStatus("Detecting people...");
 
             detectPeople();
 
@@ -80,9 +86,9 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
             console.error("Camera Start Error:", err);
 
             if (err.name === "NotAllowedError") {
-                setError("Camera permission denied. Allow camera access in browser settings.");
+                setError("Camera permission denied. Allow camera access.");
             } else if (err.name === "NotFoundError") {
-                setError("No webcam found on this device.");
+                setError("No camera found on this device.");
             } else if (err.name === "NotReadableError") {
                 setError("Camera is being used by another application.");
             } else {
@@ -106,22 +112,37 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
 
         if (!video || !canvas || !model) return;
 
-        if (
-            video.readyState >= 2 &&
-            video.videoWidth > 0 &&
-            video.videoHeight > 0
-        ) {
-            try {
-                const predictions = await model.detect(video);
+        try {
+            // Wait until mobile camera provides actual video dimensions
+            if (
+                video.readyState >= 2 &&
+                video.videoWidth > 0 &&
+                video.videoHeight > 0
+            ) {
+                const predictions = await model.detect(
+                    video,
+                    20,
+                    0.25
+                );
 
                 if (!runningRef.current) return;
 
+                console.log("Mobile/Camera predictions:", predictions);
+
                 const people = predictions.filter(
-                    item => item.class === "person" && item.score >= 0.5
+                    item =>
+                        item.class === "person" &&
+                        item.score >= 0.25
                 );
 
                 const count = people.length;
+
                 setPersonCount(count);
+                setDetectionStatus(
+                    count > 0
+                        ? `${count} person(s) detected`
+                        : "No person detected"
+                );
 
                 // Save crowd count every 10 seconds
                 const now = Date.now();
@@ -141,21 +162,28 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
                         location: locationId,
                         camera: selectedCamera._id,
                         personCount: count
-                    }).then(response => {
-                        console.log("Crowd Update:", response.data);
-                    }).catch(err => {
-                        console.error(
-                            "Crowd Save Error:",
-                            err.response?.data || err.message
-                        );
-                    });
+                    })
+                        .then(response => {
+                            console.log("Crowd Update:", response.data);
+                        })
+                        .catch(err => {
+                            console.error(
+                                "Crowd Save Error:",
+                                err.response?.data || err.message
+                            );
+                        });
                 }
 
-                // Draw person detection boxes
+                // Draw detection boxes
                 const ctx = canvas.getContext("2d");
 
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
+                if (
+                    canvas.width !== video.videoWidth ||
+                    canvas.height !== video.videoHeight
+                ) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
 
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -170,10 +198,13 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
                     ctx.strokeRect(x, y, width, height);
                     ctx.fillText("Person", x, Math.max(y - 8, 20));
                 });
-
-            } catch (err) {
-                console.error("Detection Error:", err);
+            } else {
+                setDetectionStatus("Waiting for video...");
             }
+
+        } catch (err) {
+            console.error("Detection Error:", err);
+            setDetectionStatus("Detection error. Check console.");
         }
 
         if (runningRef.current) {
@@ -211,6 +242,7 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
 
         setCameraOn(false);
         setPersonCount(0);
+        setDetectionStatus("Stopped");
     };
 
     // Cleanup
@@ -249,6 +281,7 @@ function LiveCamera({ selectedCamera, selectedDevice, onFullscreen }) {
                 <span>Current Crowd</span>
                 <strong>{personCount}</strong>
                 <small>People detected in current frame</small>
+                <small>{detectionStatus}</small>
             </div>
 
             <div className="monitor-video">
