@@ -73,13 +73,30 @@ const getLocations = async (req, res) => {
     }
 };
 
-// Activate Location
+// Activate Location (Cameras remain inactive)
 const activateLocation = async (req, res) => {
     try {
-        const location = await Location.findByIdAndUpdate(
-            req.params.id,
-            { isActive: true },
-            { new: true, runValidators: true }
+        const userId = req.user?.id || req.user?._id;
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required"
+            });
+        }
+
+        const location = await Location.findOneAndUpdate(
+            {
+                _id: req.params.id,
+                createdBy: userId
+            },
+            {
+                isActive: true
+            },
+            {
+                new: true,
+                runValidators: true
+            }
         );
 
         if (!location) {
@@ -89,20 +106,19 @@ const activateLocation = async (req, res) => {
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
-            message: "Location activated successfully",
+            message: "Location activated successfully. Cameras remain inactive.",
             location
         });
 
     } catch (error) {
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: error.message
         });
     }
 };
-
 
 // Update Location
 const updateLocation = async (req, res) => {
@@ -136,34 +152,72 @@ const updateLocation = async (req, res) => {
     }
 };
 
-
-// Deactivate Location
+// Deactivate Location + All Linked Cameras
 const deactivateLocation = async (req, res) => {
-    try {
-        const location = await Location.findByIdAndUpdate(
-            req.params.id,
-            { isActive: false },
-            { new: true, runValidators: true }
-        );
+    const session = await mongoose.startSession();
 
-        if (!location) {
-            return res.status(404).json({
+    try {
+        const userId = req.user?.id || req.user?._id;
+        const { id } = req.params;
+
+        if (!userId) {
+            return res.status(401).json({
                 success: false,
-                message: "Location not found"
+                message: "Authentication required"
             });
         }
 
-        res.status(200).json({
+        let location;
+
+        await session.withTransaction(async () => {
+
+            // Find location owned by logged-in user
+            location = await Location.findOneAndUpdate(
+                {
+                    _id: id,
+                    createdBy: userId
+                },
+                { isActive: false },
+                {
+                    new: true,
+                    runValidators: true,
+                    session
+                }
+            );
+
+            if (!location) {
+                const error = new Error("Location not found");
+                error.statusCode = 404;
+                throw error;
+            }
+
+            // Automatically deactivate linked cameras
+            await Camera.updateMany(
+                {
+                    location: location._id,
+                    createdBy: userId
+                },
+                {
+                    $set: { isActive: false }
+                },
+                { session }
+            );
+        });
+
+        return res.status(200).json({
             success: true,
-            message: "Location deactivated successfully",
+            message: "Location and all linked cameras deactivated successfully",
             location
         });
 
     } catch (error) {
-        res.status(500).json({
+        return res.status(error.statusCode || 500).json({
             success: false,
-            message: error.message
+            message: error.message || "Failed to deactivate location"
         });
+
+    } finally {
+        await session.endSession();
     }
 };
 

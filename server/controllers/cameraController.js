@@ -64,38 +64,59 @@ const createCamera = async (req, res) => {
 
 
 // Get Admin's Cameras
+// Get Admin's Cameras
 const getCameras = async (req, res) => {
     try {
-        const userId = req.user.id || req.user._id;
+        const userId = req.user?.id || req.user?._id;
 
-        const cameras = await Camera.find({
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required"
+            });
+        }
+
+        const activeOnly = req.query.activeOnly === "true";
+
+        const cameraFilter = {
             createdBy: userId
-        })
+        };
+
+        if (activeOnly) {
+            cameraFilter.isActive = true;
+        }
+
+        const cameras = await Camera.find(cameraFilter)
             .populate({
                 path: "location",
-                match: { createdBy: userId },
-                select: "name address"
+                match: activeOnly
+                    ? { createdBy: userId, isActive: true }
+                    : { createdBy: userId },
+                select: "name address isActive"
             })
             .sort({ createdAt: -1 });
 
-        // Do not return cameras whose location is not owned by this admin
-        const ownCameras = cameras.filter(camera => camera.location);
+        // Remove cameras whose location does not match
+        const filteredCameras = cameras.filter(camera => {
+            return camera.location &&
+                (!activeOnly || camera.location.isActive);
+        });
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
-            total: ownCameras.length,
-            cameras: ownCameras
+            total: filteredCameras.length,
+            cameras: filteredCameras
         });
 
     } catch (error) {
         console.error("Get Cameras Error:", error);
-        res.status(500).json({
+
+        return res.status(500).json({
             success: false,
             message: error.message
         });
     }
 };
-
 
 // Update Camera
 const updateCamera = async (req, res) => {
@@ -169,7 +190,7 @@ const updateCamera = async (req, res) => {
 };
 
 
-// Delete Camera Permanently
+// Delete Camera Permanently with Linked Crowd Records
 const deleteCamera = async (req, res) => {
     try {
         const userId = req.user.id || req.user._id;
@@ -186,32 +207,36 @@ const deleteCamera = async (req, res) => {
             });
         }
 
-        const crowdExists = await Crowd.exists({
+        // Delete all linked crowd records first
+        const deletedCrowd = await Crowd.deleteMany({
             camera: camera._id
         });
 
-        if (crowdExists) {
-            return res.status(409).json({
-                success: false,
-                message: "Camera has crowd records. Deletion is not allowed."
-            });
-        }
-
+        // Delete camera
         await Camera.findByIdAndDelete(camera._id);
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
-            message: "Camera deleted successfully"
+            message: "Camera and linked crowd records deleted successfully",
+            deletedCrowdRecords: deletedCrowd.deletedCount
         });
 
     } catch (error) {
         console.error("Delete Camera Error:", error);
-        res.status(500).json({
+
+        return res.status(500).json({
             success: false,
             message: error.message
         });
     }
 };
+
+
+
+
+
+
+
 
 
 // Deactivate Camera
@@ -297,11 +322,19 @@ const activateCamera = async (req, res) => {
     }
 };
 
- // Assign Camera to a Device
+
+// Assign Camera to a Device
 const assignCameraToDevice = async (req, res) => {
     try {
         const userId = req.user?.id || req.user?._id;
         const { deviceId, deviceName } = req.body;
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required"
+            });
+        }
 
         if (!deviceId || !deviceName) {
             return res.status(400).json({
@@ -323,7 +356,20 @@ const assignCameraToDevice = async (req, res) => {
             });
         }
 
-        // Check if this device already has another camera assigned
+        // Assigned location must also be active
+        const locationExists = await Location.findOne({
+            _id: camera.location,
+            createdBy: userId,
+            isActive: true
+        });
+
+        if (!locationExists) {
+            return res.status(400).json({
+                success: false,
+                message: "Activate assigned location first"
+            });
+        }
+
         const existingAssignment = await Camera.findOne({
             deviceId,
             createdBy: userId,
@@ -343,7 +389,7 @@ const assignCameraToDevice = async (req, res) => {
 
         await camera.save();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Device assigned successfully",
             camera
@@ -352,7 +398,7 @@ const assignCameraToDevice = async (req, res) => {
     } catch (error) {
         console.error("Assign Device Error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: error.message
         });

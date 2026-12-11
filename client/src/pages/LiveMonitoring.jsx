@@ -26,15 +26,28 @@ function LiveMonitoring() {
 
     const gridRef = useRef(null);
 
-    // Fetch Data
+    // Fetch Monitoring Data
     const fetchMonitoringData = async () => {
         try {
             const [cameraRes, crowdRes] = await Promise.all([
-                API.get("/cameras"),
+                API.get("/cameras?activeOnly=true"),
                 API.get("/crowd")
             ]);
 
-            setCameras(cameraRes.data.cameras || []);
+            const fetchedCameras = cameraRes.data.cameras || [];
+
+            setCameras(fetchedCameras);
+
+            // Remove cameras that are no longer active
+            const activeCameraIds = new Set(
+                fetchedCameras.map(camera => camera._id)
+            );
+
+            setSelectedCameras(prev =>
+                prev.map(id =>
+                    id && !activeCameraIds.has(id) ? "" : id
+                )
+            );
 
             const records =
                 crowdRes.data.records ||
@@ -54,6 +67,11 @@ function LiveMonitoring() {
     // Detect Available Physical Webcams
     const detectDevices = async () => {
         try {
+            if (!navigator.mediaDevices?.getUserMedia) {
+                console.error("Camera access is not supported.");
+                return;
+            }
+
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: true,
                 audio: false
@@ -73,9 +91,11 @@ function LiveMonitoring() {
             if (videoDevices.length > 0) {
                 setSelectedDevices(prev => {
                     const updated = [...prev];
+
                     if (!updated[0]) {
                         updated[0] = videoDevices[0].deviceId;
                     }
+
                     return updated;
                 });
             }
@@ -85,6 +105,7 @@ function LiveMonitoring() {
         }
     };
 
+    // Initial Load and Auto Refresh
     useEffect(() => {
         detectDevices();
         fetchMonitoringData();
@@ -94,9 +115,11 @@ function LiveMonitoring() {
         return () => clearInterval(interval);
     }, []);
 
-    // Active Cameras
+    // Only Active Cameras in Active Locations
     const activeCameras = cameras.filter(
-        camera => camera.isActive !== false
+        camera =>
+            camera.isActive === true &&
+            camera.location?.isActive === true
     );
 
     // Add Camera Slot
@@ -145,7 +168,7 @@ function LiveMonitoring() {
         }
     };
 
-    // Crowd Statistics
+    // Latest Crowd Records
     const latestRecords = [...crowdRecords].sort(
         (a, b) =>
             new Date(b.recordedAt || b.createdAt) -
@@ -156,10 +179,9 @@ function LiveMonitoring() {
         ? Number(latestRecords[0].personCount || 0)
         : 0;
 
-    const onlineCameras = cameras.filter(
-        camera =>
-            camera.status === "online" &&
-            camera.isActive !== false
+    // Online Cameras
+    const onlineCameras = activeCameras.filter(
+        camera => camera.status === "online"
     ).length;
 
     return (
@@ -167,6 +189,7 @@ function LiveMonitoring() {
 
             <div className="camera-page">
 
+                {/* Header */}
                 <div className="camera-header">
                     <div>
                         <h1>Multi Camera Monitoring</h1>
@@ -227,7 +250,7 @@ function LiveMonitoring() {
                                     ))}
                                 </select>
 
-                                {/* Actual Physical Webcam */}
+                                {/* Physical Webcam */}
                                 <select
                                     value={selectedDevices[index] || ""}
                                     onChange={e =>
@@ -253,6 +276,7 @@ function LiveMonitoring() {
                                     ))}
                                 </select>
 
+                                {/* Remove Slot */}
                                 {selectedCameras.length > 1 && (
                                     <button
                                         className="stop-btn"
@@ -266,6 +290,7 @@ function LiveMonitoring() {
                         );
                     })}
 
+                    {/* Add Camera */}
                     <button
                         className="camera-add-btn"
                         onClick={addCameraSlot}
@@ -300,7 +325,7 @@ function LiveMonitoring() {
 
                     {selectedCameras.map((cameraId, index) => {
 
-                        const camera = cameras.find(
+                        const camera = activeCameras.find(
                             item => item._id === cameraId
                         );
 
@@ -336,8 +361,8 @@ function LiveMonitoring() {
                     <div className="camera-stat-card">
                         <Camera />
                         <div>
-                            <h2>{cameras.length}</h2>
-                            <p>Total Cameras</p>
+                            <h2>{activeCameras.length}</h2>
+                            <p>Active Cameras</p>
                         </div>
                     </div>
 
@@ -376,6 +401,7 @@ function LiveMonitoring() {
                     ) : (
                         <div className="camera-table-wrapper">
                             <table className="camera-table">
+
                                 <thead>
                                     <tr>
                                         <th>Location</th>
@@ -406,12 +432,14 @@ function LiveMonitoring() {
                                         </tr>
                                     ))}
                                 </tbody>
+
                             </table>
                         </div>
                     )}
 
                 </div>
 
+                {/* Last Updated */}
                 <p style={{ color: "#89849c", fontSize: "12px" }}>
                     Last updated: {
                         lastUpdated
