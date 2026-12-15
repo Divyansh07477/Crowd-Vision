@@ -118,7 +118,7 @@ exports.loginUser = async (req, res) => {
                 role: user.role
             },
             process.env.JWT_SECRET,
-            { expiresIn: "7d" }
+            { expiresIn: "1d" }
         );
 
         return res.status(200).json({
